@@ -828,10 +828,353 @@ body {
 
   ui.btnSound.addEventListener('click', () => {
     soundOn = !soundOn;
-    if (soundOn) ensureAudio();
+    if (soundOn) {
+      ensureAudio();
+      sfx.standSting();
+      startBgmForMode(mode);
+    } else {
+      stopBgm();
+    }
     ui.btnSound.textContent = soundOn ? 'SOUND: ON' : 'SOUND: OFF';
     ui.btnSound.setAttribute('aria-pressed', String(soundOn));
-    if (soundOn) sfx.cursor();
+  });
+
+  // ==========================================================================
+  // 100%オリジナル Web Audio BGMエンジン（ジョジョ風のスタイリッシュ・ドラマチック路線）
+  // ※ 著作権に引っかからない完全オリジナル旋律をリアルタイム合成
+  // ==========================================================================
+  const NOTE_FREQ = {
+    _: 0,
+    C2: 65.41, Cs2: 69.30, D2: 73.42, Eb2: 77.78, E2: 82.41, F2: 87.31, Fs2: 92.50, G2: 98.00, Ab2: 103.83, A2: 110.00, Bb2: 116.54, B2: 123.47,
+    C3: 130.81, Cs3: 138.59, D3: 146.83, Eb3: 155.56, E3: 164.81, F3: 174.61, Fs3: 185.00, G3: 196.00, Ab3: 207.65, A3: 220.00, Bb3: 233.08, B3: 246.94,
+    C4: 261.63, Cs4: 277.18, D4: 293.66, Eb4: 311.13, E4: 329.63, F4: 349.23, Fs4: 369.99, G4: 392.00, Ab4: 415.30, A4: 440.00, Bb4: 466.16, B4: 493.88,
+    C5: 523.25, Cs5: 554.37, D5: 587.33, Eb5: 622.25, E5: 659.25, F5: 698.46, Fs5: 739.99, G5: 783.99, Ab5: 830.61, A5: 880.00, Bb5: 932.33, B5: 987.77,
+    C6: 1046.50,
+    // 異名同音エイリアス
+    Ds2: 77.78, Gs2: 103.83, As2: 116.54,
+    Ds3: 155.56, Gs3: 207.65, As3: 233.08,
+    Ds4: 311.13, Gs4: 415.30, As4: 466.16,
+    Ds5: 622.25, Gs5: 830.61, As5: 932.33,
+  };
+
+  let bgmTimer = null;
+  let bgmStep = 0;
+  let currentBgmTrack = null;
+  let noiseBufCache = null;
+
+  function getNoiseBuffer() {
+    if (!audioCtx) return null;
+    if (!noiseBufCache) {
+      const len = Math.floor(audioCtx.sampleRate * 0.25);
+      noiseBufCache = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+      const data = noiseBufCache.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    }
+    return noiseBufCache;
+  }
+
+  function playBgmVoice(freq, dur, type, gainPeak, cutoff = 2400, detune = 0) {
+    if (!soundOn || !audioCtx || !freq) return;
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const filter = audioCtx.createBiquadFilter();
+    const gain = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    if (detune) osc.detune.setValueAtTime(detune, now);
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(cutoff, now);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(220, cutoff * 0.45), now + dur);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(gainPeak, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(now);
+    osc.stop(now + dur + 0.03);
+  }
+
+  function playKick(vol = 0.14) {
+    if (!soundOn || !audioCtx) return;
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(145, now);
+    osc.frequency.exponentialRampToValueAtTime(42, now + 0.11);
+    gain.gain.setValueAtTime(vol, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(now);
+    osc.stop(now + 0.15);
+  }
+
+  function playSnare(vol = 0.055) {
+    if (!soundOn || !audioCtx) return;
+    const buf = getNoiseBuffer();
+    if (!buf) return;
+    const now = audioCtx.currentTime;
+    const src = audioCtx.createBufferSource();
+    src.buffer = buf;
+    const filter = audioCtx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1800, now);
+    const gain = audioCtx.createGain();
+    gain.gain.setValueAtTime(vol, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(audioCtx.destination);
+    src.start(now);
+    src.stop(now + 0.12);
+  }
+
+  function playHat(vol = 0.022, open = false) {
+    if (!soundOn || !audioCtx) return;
+    const buf = getNoiseBuffer();
+    if (!buf) return;
+    const now = audioCtx.currentTime;
+    const src = audioCtx.createBufferSource();
+    src.buffer = buf;
+    const filter = audioCtx.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.setValueAtTime(6500, now);
+    const dur = open ? 0.09 : 0.032;
+    const gain = audioCtx.createGain();
+    gain.gain.setValueAtTime(vol, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(audioCtx.destination);
+    src.start(now);
+    src.stop(now + dur + 0.01);
+  }
+
+  sfx.standSting = () => {
+    [NOTE_FREQ.D3, NOTE_FREQ.F3, NOTE_FREQ.A3, NOTE_FREQ.C4, NOTE_FREQ.E4].forEach((f, i) => {
+      setTimeout(() => playBgmVoice(f, 0.28, 'sawtooth', 0.032, 2200), i * 28);
+    });
+  };
+
+  // 各モードの完全オリジナル楽曲データ（8分音符ステップ）
+  const BGM_TRACKS = {
+    // タイトル：イタリアン・ジャズファンク（D Dorian）
+    title: {
+      stepMs: 245,
+      leadType: 'sawtooth',
+      leadGain: 0.026,
+      leadCutoff: 1950,
+      bassType: 'triangle',
+      bassGain: 0.09,
+      lead: [
+        'D4','_','F4','A4','_','G4','F4','E4',
+        'D4','_','_','A4','B4','_','A4','_',
+        'G4','_','Bb4','D5','_','C5','Bb4','A4',
+        'G4','_','F4','E4','D4','_','_','_',
+        'F4','_','A4','C5','_','B4','A4','G4',
+        'F4','_','D4','_','E4','_','G4','_',
+        'A4','_','G4','F4','E4','_','Cs4','_',
+        'D4','_','A3','_','D4','_','_','_',
+      ],
+      bass: [
+        'D2','_','D2','F2','G2','_','A2','_',
+        'D2','_','C2','_','B2','_','A2','_',
+        'G2','_','G2','Bb2','C3','_','D3','_',
+        'G2','_','F2','_','E2','_','A2','_',
+        'F2','_','F2','A2','Bb2','_','C3','_',
+        'D2','_','F2','_','G2','_','E2','_',
+        'A2','_','G2','_','F2','_','E2','_',
+        'D2','_','A2','_','D2','_','_','_',
+      ],
+      drums: [
+        'K','H','S','H','K','K','S','O',
+        'K','H','S','H','K','H','S','O',
+        'K','H','S','H','K','K','S','O',
+        'K','H','S','H','K','S','S','O',
+      ],
+    },
+    // 披露宴RPG：バロック・ミステリー（E minor）
+    rpg: {
+      stepMs: 265,
+      leadType: 'square',
+      leadGain: 0.018,
+      leadCutoff: 1550,
+      bassType: 'triangle',
+      bassGain: 0.085,
+      lead: [
+        'E4','G4','B4','E5','Ds5','B4','G4','B4',
+        'C4','E4','G4','C5','B4','A4','G4','Fs4',
+        'A3','C4','E4','A4','G4','E4','C4','E4',
+        'B3','Ds4','Fs4','B4','A4','Fs4','Ds4','_',
+        'E4','Fs4','G4','B4','C5','B4','A4','G4',
+        'Fs4','E4','Ds4','E4','B4','_','_','_',
+        'C5','B4','A4','G4','Fs4','A4','G4','Fs4',
+        'E4','B3','G3','_','E4','_','_','_',
+      ],
+      bass: [
+        'E2','_','B2','_','E2','_','B2','_',
+        'C2','_','G2','_','C2','_','B2','_',
+        'A2','_','E2','_','A2','_','E2','_',
+        'B2','_','Fs2','_','B2','_','Ds2','_',
+        'E2','_','G2','_','A2','_','C3','_',
+        'B2','_','Fs2','_','B2','_','_','_',
+        'C2','_','A2','_','B2','_','B2','_',
+        'E2','_','B2','_','E2','_','_','_',
+      ],
+      drums: [
+        'K','_','H','_','S','_','H','_',
+        'K','_','H','_','S','_','O','_',
+      ],
+    },
+    // プロポーズ・ダッシュ：疾走シンセブラス・バトル（C minor）
+    dash: {
+      stepMs: 195,
+      leadType: 'sawtooth',
+      leadGain: 0.032,
+      leadCutoff: 2900,
+      bassType: 'sawtooth',
+      bassGain: 0.048,
+      lead: [
+        'C5','_','G4','Ab4','_','G4','F4','Eb4',
+        'F4','_','G4','Ab4','Bb4','_','G4','_',
+        'C5','_','D5','Eb5','_','D5','C5','Bb4',
+        'G4','_','Ab4','G4','F4','_','Eb4','D4',
+        'Eb4','_','G4','C5','_','Bb4','Ab4','G4',
+        'F4','_','Ab4','C5','_','B4','_','_',
+        'G4','B4','D5','G5','F5','Eb5','D5','B4',
+        'C5','_','G4','_','C5','_','_','_',
+      ],
+      bass: [
+        'C2','C3','C2','C3','C2','C3','Eb2','F2',
+        'Ab2','Ab2','Ab2','Ab2','Bb2','Bb2','G2','G2',
+        'C2','C3','C2','C3','C2','C3','G2','F2',
+        'G2','G2','F2','F2','Eb2','Eb2','D2','G2',
+        'Eb2','Eb3','Eb2','Eb3','Ab2','Ab2','G2','G2',
+        'F2','F3','F2','F3','G2','G2','B2','B2',
+        'G2','G2','B2','B2','D3','D3','G2','B2',
+        'C2','C2','G2','G2','C2','_','_','_',
+      ],
+      drums: [
+        'K','H','S','H','K','K','S','O',
+        'K','H','S','K','K','H','S','O',
+      ],
+    },
+    // クイズ：ウィットのある探偵ファンク（A minor）
+    quiz: {
+      stepMs: 230,
+      leadType: 'square',
+      leadGain: 0.017,
+      leadCutoff: 1700,
+      bassType: 'triangle',
+      bassGain: 0.085,
+      lead: [
+        'A4','_','C5','B4','A4','_','E4','_',
+        'G4','_','A4','C5','B4','_','_','_',
+        'F4','_','A4','G4','F4','_','D4','_',
+        'E4','_','Gs4','B4','A4','_','_','_',
+        'C5','_','E5','D5','C5','_','A4','_',
+        'B4','_','D5','C5','B4','_','G4','_',
+        'F4','_','E4','D4','E4','_','Gs4','_',
+        'A4','_','E4','_','A4','_','_','_',
+      ],
+      bass: [
+        'A2','_','E2','_','A2','_','G2','_',
+        'G2','_','D2','_','E2','_','Gs2','_',
+        'F2','_','C2','_','D2','_','A2','_',
+        'E2','_','B2','_','A2','_','_','_',
+      ],
+      drums: [
+        'K','H','S','_','H','K','S','H',
+        'K','_','S','H','H','K','S','O',
+      ],
+    },
+    // お祝いボード：イタリアの夕暮れセレナーデ（F major）
+    board: {
+      stepMs: 290,
+      leadType: 'triangle',
+      leadGain: 0.045,
+      leadCutoff: 1800,
+      bassType: 'sine',
+      bassGain: 0.08,
+      lead: [
+        'F4','A4','C5','_','E5','D5','C5','A4',
+        'Bb4','D5','F5','_','E5','D5','C5','_',
+        'G4','Bb4','D5','_','C5','Bb4','A4','G4',
+        'C4','E4','G4','Bb4','A4','_','_','_',
+      ],
+      bass: [
+        'F2','_','C3','_','F2','_','C3','_',
+        'Bb2','_','F3','_','Bb2','_','A2','_',
+        'G2','_','D3','_','G2','_','C3','_',
+        'C2','_','G2','_','F2','_','_','_',
+      ],
+      drums: [
+        'K','_','H','_','_','_','H','_',
+      ],
+    },
+  };
+
+  function stopBgm() {
+    if (bgmTimer) {
+      clearInterval(bgmTimer);
+      bgmTimer = null;
+    }
+    currentBgmTrack = null;
+  }
+
+  function startBgmForMode(targetMode) {
+    if (!soundOn) return;
+    ensureAudio();
+    if (!audioCtx) return;
+    const trackKey = BGM_TRACKS[targetMode] ? targetMode : 'title';
+    if (currentBgmTrack === trackKey && bgmTimer) return;
+    stopBgm();
+    currentBgmTrack = trackKey;
+    bgmStep = 0;
+    const track = BGM_TRACKS[trackKey];
+
+    const tick = () => {
+      if (!soundOn || !audioCtx) {
+        stopBgm();
+        return;
+      }
+      const leadNote = track.lead[bgmStep % track.lead.length];
+      const bassNote = track.bass[bgmStep % track.bass.length];
+      const drum = track.drums[bgmStep % track.drums.length];
+      const dur = (track.stepMs / 1000) * 0.92;
+
+      if (leadNote && leadNote !== '_') {
+        const f = NOTE_FREQ[leadNote] || 0;
+        playBgmVoice(f, dur, track.leadType, track.leadGain, track.leadCutoff);
+        // ちょいブラス感を足す微デチューン重ね（dash/title）
+        if (trackKey === 'dash' || trackKey === 'title') {
+          playBgmVoice(f, dur * 0.85, 'triangle', track.leadGain * 0.55, track.leadCutoff * 0.9, 6);
+        }
+      }
+      if (bassNote && bassNote !== '_') {
+        const bf = NOTE_FREQ[bassNote] || 0;
+        playBgmVoice(bf, dur * 0.95, track.bassType, track.bassGain, 680);
+      }
+      if (drum === 'K') playKick(trackKey === 'dash' ? 0.16 : 0.11);
+      else if (drum === 'S') playSnare(trackKey === 'dash' ? 0.065 : 0.045);
+      else if (drum === 'H') playHat(0.018, false);
+      else if (drum === 'O') playHat(0.025, true);
+
+      bgmStep += 1;
+    };
+
+    tick();
+    bgmTimer = setInterval(tick, track.stepMs);
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      stopBgm();
+    } else if (soundOn) {
+      startBgmForMode(mode);
+    }
   });
 
   // --- ゲストプロフィール ---
@@ -1041,6 +1384,9 @@ body {
     }
     if (next === 'title') {
       updateTicker();
+    }
+    if (soundOn) {
+      startBgmForMode(next);
     }
   }
 
